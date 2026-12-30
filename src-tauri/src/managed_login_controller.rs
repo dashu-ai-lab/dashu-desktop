@@ -29,6 +29,10 @@ impl VerifiedCandidate {
         self._adapter.read_resources(&self._session, query)
     }
 
+    pub(crate) fn read_usage(&self, query: super::https::UsageRead) -> serde_json::Value {
+        self._adapter.read_usage(&self._session, query)
+    }
+
     pub(crate) fn read_tasks(
         &self,
         cursor: Option<String>,

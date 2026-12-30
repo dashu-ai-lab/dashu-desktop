@@ -9,14 +9,18 @@ managed-login-https = ["dep:reqwest", "dep:serde", "dep:time", "dep:tokio"]
 managed-login-device = ["managed-login-https", "dep:base64", "dep:p256", "dep:security-framework", "dep:security-framework-sys", "dep:sha2", "dep:zeroize", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
 managed-login-ui = ["managed-login-device", "tokio/sync"]
 task-recovery-native = ["dep:core-foundation", "dep:libc", "dep:security-framework", "dep:sha2"]
+sandbox-macos = ["managed-login-https", "dep:libc", "dep:sha2", "dep:tempfile"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[dev-dependencies]
+tempfile = "3"
+
 [dependencies]
 tauri = { version = "2", features = [] }
 serde_json = "1"
-tempfile = "3"
+tempfile = { version = "3", optional = true }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"], optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 time = { version = "0.3", features = ["parsing"], optional = true }

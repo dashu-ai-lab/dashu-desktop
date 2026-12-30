@@ -58,6 +58,18 @@ impl Binding<'_> {
     }
 }
 
+// Private 0700 directory shared by all processes of the same app installation.
+// Never accepts a renderer-supplied path.
+#[cfg(feature = "task-recovery-native")]
+pub(crate) fn private_dir() -> Result<PathBuf> {
+    let base = std::env::temp_dir().join("com.enterpriseai.desktop.task-recovery");
+    std::fs::create_dir_all(&base).map_err(|_| RecoveryError::Unavailable)?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700))
+        .map_err(|_| RecoveryError::Unavailable)?;
+    Ok(base)
+}
+
 pub(crate) struct KeychainRecoveryStore {
     dir: PathBuf,
     #[cfg(test)]
@@ -200,7 +212,7 @@ fn valid_key(key: &str) -> bool {
         })
 }
 
-fn record_key(binding: &Binding<'_>, original_json: &str) -> Result<String> {
+pub(crate) fn record_key(binding: &Binding<'_>, original_json: &str) -> Result<String> {
     if original_json.len() > MAX_RECORD_BYTES {
         return Err(RecoveryError::InvalidRecord);
     }

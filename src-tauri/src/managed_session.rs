@@ -320,6 +320,18 @@ impl ManagedSessionController {
         self.0.candidate(generation)?;
         Ok(result)
     }
+
+    pub(crate) fn read_usage(
+        &self,
+        generation: u64,
+        query: super::https::UsageRead,
+    ) -> Result<serde_json::Value, SessionError> {
+        let _read = self.1.try_lock().map_err(|_| SessionError::Busy)?;
+        let candidate = self.checked_candidate(generation)?;
+        let result = candidate.read_usage(query);
+        self.0.candidate(generation)?;
+        Ok(result)
+    }
     pub(crate) fn connect(&self) -> Result<IdentitySnapshot, SessionError> {
         self.0.connect_with(|canceled| {
             login_candidate(canceled).map(|candidate| {

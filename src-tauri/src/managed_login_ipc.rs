@@ -216,6 +216,233 @@ pub(crate) async fn managed_read_tasks(
     Ok(page)
 }
 
+#[tauri::command]
+pub(crate) async fn managed_read_usage(
+    window: WebviewWindow,
+    state: State<'_, Arc<ManagedSessionController>>,
+    generation: String,
+    query: super::https::UsageRead,
+) -> Result<Value, String> {
+    admit_login_page(&window)?;
+    let generation = id(&generation)?;
+    let state = Arc::clone(state.inner());
+    let page = worker(move || state.read_usage(generation, query)).await?;
+    admit_login_page(&window)?;
+    Ok(page)
+}
+
+// macOS OS 级沙箱窄 IPC：会话代次与策略由原生宿主核验，页面不能传入命令或绕过开关。
+#[cfg(feature = "sandbox-macos")]
+fn fixed_bridge_file(name: &str, relative: &str) -> Result<std::path::PathBuf, String> {
+    let from_env = std::env::var_os(name)
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute() && p.is_file());
+    let candidate = from_env.or_else(|| {
+        #[cfg(debug_assertions)]
+        {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .map(|root| root.join(relative))
+                .filter(|p| p.is_file())
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            let _ = relative;
+            None
+        }
+    });
+    let canonical = std::fs::canonicalize(candidate.ok_or_else(|| {
+        "固定版本 Node 桥接不可用，拒绝启动沙箱执行。".to_string()
+    })?)
+    .map_err(|_| "固定版本 Node 桥接路径无法规范化。".to_string())?;
+    Ok(canonical)
+}
+
+#[cfg(feature = "sandbox-macos")]
+fn sandbox_command() -> Result<(std::path::PathBuf, Vec<std::path::PathBuf>, Vec<String>), String> {
+    let node = fixed_bridge_file("ENTERPRISE_DESKTOP_NODE", ".toolchain/harness/node_modules/.bin/node")?;
+    let bridge = fixed_bridge_file("ENTERPRISE_DESKTOP_BRIDGE", "runtime/harness.mjs")?;
+    let mut runtime_read = vec![];
+    for path in [&node, &bridge] {
+        if let Some(parent) = path.parent() {
+            runtime_read.push(parent.to_path_buf());
+        }
+    }
+    // 固定桥脚本以 --check 启动，不注入任何凭据变量；模型请求必须经宿主代理（6.3 待接线）。
+    let command = vec![
+        node.to_string_lossy().into_owned(),
+        bridge.to_string_lossy().into_owned(),
+        "--check".into(),
+    ];
+    Ok((node, runtime_read, command))
+}
+
+#[cfg(feature = "sandbox-macos")]
+fn active_generation(state: &Arc<ManagedSessionController>, generation: &str) -> Result<(), String> {
+    let snapshot = state.snapshot().map_err(public_error)?;
+    if snapshot.active.is_none_or(|identity| identity.generation.to_string() != generation) {
+        return Err("沙箱仅可在当前已核验会话代次内启动。".into());
+    }
+    Ok(())
+}
+
+#[cfg(feature = "sandbox-macos")]
+#[tauri::command]
+pub(crate) fn sandbox_ensure(
+    window: WebviewWindow,
+    sandbox: State<'_, Arc<crate::sandbox_macos::SandboxSupervisor>>,
+) -> Result<Value, String> {
+    admit_login_page(&window)?;
+    sandbox.ensure().map_err(|e| e.message())
+}
+
+#[cfg(feature = "sandbox-macos")]
+#[tauri::command]
+pub(crate) fn sandbox_inspect(
+    window: WebviewWindow,
+    sandbox: State<'_, Arc<crate::sandbox_macos::SandboxSupervisor>>,
+) -> Result<Value, String> {
+    admit_login_page(&window)?;
+    sandbox.inspect().map_err(|e| e.message())
+}
+
+#[cfg(feature = "sandbox-macos")]
+#[tauri::command]
+pub(crate) fn sandbox_ready(
+    window: WebviewWindow,
+    state: State<'_, Arc<ManagedSessionController>>,
+    sandbox: State<'_, Arc<crate::sandbox_macos::SandboxSupervisor>>,
+    generation: String,
+    workspace: String,
+    policy_digest: String,
+) -> Result<Value, String> {
+    admit_login_page(&window)?;
+    active_generation(state.inner(), &generation)?;
+    sandbox
+        .ready(&generation, std::path::Path::new(&workspace), &policy_digest)
+        .map_err(|e| e.message())
+}
+
+#[cfg(feature = "sandbox-macos")]
+#[tauri::command]
+pub(crate) fn sandbox_attach(
+    window: WebviewWindow,
+    state: State<'_, Arc<ManagedSessionController>>,
+    sandbox: State<'_, Arc<crate::sandbox_macos::SandboxSupervisor>>,
+    generation: String,
+    workspace: String,
+    write_allowed: bool,
+) -> Result<Value, String> {
+    admit_login_page(&window)?;
+    active_generation(state.inner(), &generation)?;
+    let (node_binary, runtime_read, command) = sandbox_command()?;
+    sandbox
+        .attach(
+            &generation,
+            std::path::Path::new(&workspace),
+            write_allowed,
+            None,
+            Some(node_binary),
+            runtime_read,
+            command,
+        )
+        .map_err(|e| e.message())
+}
+
+#[cfg(feature = "sandbox-macos")]
+#[tauri::command]
+pub(crate) fn sandbox_stop(
+    window: WebviewWindow,
+    sandbox: State<'_, Arc<crate::sandbox_macos::SandboxSupervisor>>,
+) -> Result<Value, String> {
+    admit_login_page(&window)?;
+    sandbox.stop().map_err(|e| e.message())
+}
+
+#[cfg(feature = "sandbox-macos")]
+#[tauri::command]
+pub(crate) fn sandbox_reclaim(
+    window: WebviewWindow,
+    sandbox: State<'_, Arc<crate::sandbox_macos::SandboxSupervisor>>,
+) -> Result<Value, String> {
+    admit_login_page(&window)?;
+    sandbox.reclaim().map_err(|e| e.message())
+}
+
+// 受控恢复记录窄 IPC：绑定只从原生会话代次推导，渲染层不能自报租户/员工或原始路径。
+#[cfg(feature = "task-recovery-native")]
+use crate::task_recovery;
+
+#[cfg(feature = "task-recovery-native")]
+fn with_recovery_store<T>(
+    state: &Arc<ManagedSessionController>,
+    generation: &str,
+    run: impl FnOnce(&task_recovery::Binding<'_>, &task_recovery::KeychainRecoveryStore) -> Result<T, String>,
+) -> Result<T, String> {
+    let snapshot = state.snapshot().map_err(public_error)?;
+    let active = snapshot
+        .active
+        .filter(|identity| identity.generation.to_string() == generation)
+        .ok_or_else(|| "恢复记录仅可在当前已核验会话代次内访问。".to_string())?;
+    let dir = task_recovery::private_dir().map_err(|_| "本机受保护恢复目录不可用。".to_string())?;
+    let store = task_recovery::KeychainRecoveryStore::new(&dir)
+        .map_err(|_| "本机受保护恢复存储不可用。".to_string())?;
+    let binding = task_recovery::Binding {
+        tenant: &active.tenant,
+        environment: &active.environment,
+        employee: &active.employee,
+        profile: &active.profile,
+    };
+    run(&binding, &store)
+}
+
+#[cfg(feature = "task-recovery-native")]
+#[tauri::command]
+pub(crate) fn task_recovery_reserve(
+    window: WebviewWindow,
+    state: State<'_, Arc<ManagedSessionController>>,
+    generation: String,
+    record_json: String,
+) -> Result<bool, String> {
+    admit(&window)?;
+    with_recovery_store(state.inner(), &generation, |binding, store| {
+        store
+            .reserve(binding, &record_json)
+            .map_err(|_| "无法保存待核对恢复记录。".to_string())
+    })
+}
+
+#[cfg(feature = "task-recovery-native")]
+#[tauri::command]
+pub(crate) fn task_recovery_read(
+    window: WebviewWindow,
+    state: State<'_, Arc<ManagedSessionController>>,
+    generation: String,
+) -> Result<Option<String>, String> {
+    admit(&window)?;
+    with_recovery_store(state.inner(), &generation, |binding, store| {
+        store
+            .read(binding)
+            .map_err(|_| "无法读取待核对恢复记录。".to_string())
+    })
+}
+
+#[cfg(feature = "task-recovery-native")]
+#[tauri::command]
+pub(crate) fn task_recovery_remove(
+    window: WebviewWindow,
+    state: State<'_, Arc<ManagedSessionController>>,
+    generation: String,
+    key: String,
+) -> Result<(), String> {
+    admit(&window)?;
+    with_recovery_store(state.inner(), &generation, |binding, store| {
+        store
+            .remove(binding, &key)
+            .map_err(|_| "无法核对并移除恢复记录。".to_string())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

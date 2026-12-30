@@ -592,6 +592,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "dashu-ai-desktop"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "core-foundation",
+ "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "p256",
+ "reqwest",
+ "security-framework",
+ "security-framework-sys",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tauri",
+ "tauri-build",
+ "tempfile",
+ "time",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "dbus"
 version = "0.9.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1776,31 +1801,6 @@ checksum = "72c22d99362c7aac7d77efab6b49c2181674b165d7e6e7c755b3432ded64bf51"
 dependencies = [
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "dashu-ai-desktop"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "core-foundation",
- "libc",
- "objc2",
- "objc2-app-kit",
- "objc2-foundation",
- "p256",
- "reqwest",
- "security-framework",
- "security-framework-sys",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tauri",
- "tauri-build",
- "tempfile",
- "time",
- "tokio",
- "zeroize",
 ]
 
 [[package]]
